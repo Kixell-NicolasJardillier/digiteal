@@ -16,6 +16,7 @@
  */
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealLogger.php';
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealRest.php';
+require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealTools.php';
 
 class DigitealRedirectModuleFrontController extends ModuleFrontController
 {
@@ -45,11 +46,11 @@ class DigitealRedirectModuleFrontController extends ModuleFrontController
 
         $endpoint = DigitealRest::getEndPoint().'/api/v1/payment-request/pay-button/execute';
         $orderTotal = $cart->getOrderTotal(true, Cart::BOTH);
-        $digitealAmountInCents = (float) $orderTotal * 100;
+        $digitealAmountInCents = (int) round((float) $orderTotal * 100);
 
         $cancelUrl = Context::getContext()->link->getPageLink($order_page);
-        $confirmationURL = Context::getContext()->link->getModuleLink('digiteal', 'confirmation', ['cart_id' => $cart->id], true);
-        $errorUrl = Context::getContext()->link->getModuleLink('digiteal', 'error', ['cart_id' => $cart->id], true);
+        $confirmationURL = Context::getContext()->link->getModuleLink('digiteal', 'confirmation', DigitealTools::getCartQuery($cart), true);
+        $errorUrl = Context::getContext()->link->getModuleLink('digiteal', 'error', ['cart_id' => (int) $cart->id], true);
 
         $iso_code = $this->context->language->iso_code;
 
@@ -57,7 +58,7 @@ class DigitealRedirectModuleFrontController extends ModuleFrontController
         $params = [
             'multiple'        => 'true',
             'requesterVAT'    => Configuration::get('KD_VATNUMBER'),
-            'amountInCents'   => (int) $digitealAmountInCents,
+            'amountInCents'   => $digitealAmountInCents,
             'iban'            => Configuration::get('KD_SELECTEDIBAN'),
             'language'        => strtoupper($iso_code),
             'remittanceInfo'  => 'cart-'.$cart->id,

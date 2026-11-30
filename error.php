@@ -27,6 +27,11 @@
 require_once dirname(dirname(dirname(__FILE__))).'/config/config.inc.php';
 require_once dirname(__FILE__).'/digiteal.php';
 
+$digitealWebhookAuth = new DigitealWebhookAuth();
+if (!$digitealWebhookAuth->guard('error')) {
+    DigitealWebhookAuth::sendUnauthorized();
+}
+
 $outcome = DigitealWebhook::handlePaymentInitiationError();
 
 exit('<p style="display: none">'.$outcome.'</p>');

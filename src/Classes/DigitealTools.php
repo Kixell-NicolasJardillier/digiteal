@@ -22,6 +22,11 @@ if (!class_exists('DigitealTools', false)) {
     class DigitealTools
     {
         /**
+         * Name of the query parameter carrying the token returned by getCartToken().
+         */
+        const CART_TOKEN = 'digiteal_token';
+
+        /**
          * @param      $key
          * @param      $array
          * @param null $default
@@ -142,6 +147,84 @@ if (!class_exists('DigitealTools', false)) {
             }
 
             return Order::getOrderByCartId((int) $cartId);
+        }
+
+        /**
+         * Unguessable token binding a Digiteal return URL to one cart.
+         *
+         * Built from _COOKIE_KEY_, which is unique per shop and never leaves the server, so the
+         * token cannot be forged from the outside while it stays stable for the whole payment.
+         * It allows the confirmation pages to recognize the buyer even when the browser does not
+         * send the shop cookie back, which happens when the shop serves its cookies with
+         * SameSite=Strict : the customer then comes back from digiteal.eu without any session.
+         *
+         * @param int $cartId
+         *
+         * @return string|false False when _COOKIE_KEY_ is unavailable
+         */
+        public static function getCartToken($cartId)
+        {
+            if (!defined('_COOKIE_KEY_') || !_COOKIE_KEY_) {
+                return false;
+            }
+
+            return hash_hmac('sha256', 'digiteal-cart-'.(int) $cartId, _COOKIE_KEY_);
+        }
+
+        /**
+         * May the current request be told which order was created for that cart ?
+         *
+         * The confirmation pages hand over the order id and its secure key, and Prestashop then
+         * accepts that pair on order-confirmation and on pdf-invoice without any session. Worse,
+         * the secure key of an order is the secure key of the customer, shared by every order
+         * they ever placed and never rotated. Cart ids being sequential, these pages must answer
+         * the buyer only : the customer logged in the current context, or a request carrying the
+         * token built for that very cart.
+         *
+         * @param CartCore $cart
+         *
+         * @return bool
+         */
+        public static function isCartAccessAllowed($cart)
+        {
+            if (!Validate::isLoadedObject($cart)) {
+                return false;
+            }
+
+            $context = Context::getContext();
+            $customerId = isset($context->customer) ? (int) $context->customer->id : 0;
+            if ($customerId > 0 && (int) $cart->id_customer === $customerId) {
+                return true;
+            }
+
+            $expected = self::getCartToken($cart->id);
+            if (false === $expected) {
+                return false;
+            }
+
+            $given = Tools::getValue(self::CART_TOKEN);
+
+            return is_string($given) && '' !== $given && hash_equals($expected, $given);
+        }
+
+        /**
+         * Query parameters identifying a cart on the digiteal/confirmation front controller.
+         *
+         * @param CartCore $cart
+         * @param array    $query Extra parameters merged before the token
+         *
+         * @return array
+         */
+        public static function getCartQuery($cart, $query = [])
+        {
+            $query['cart_id'] = (int) $cart->id;
+
+            $token = self::getCartToken($cart->id);
+            if (false !== $token) {
+                $query[self::CART_TOKEN] = $token;
+            }
+
+            return $query;
         }
 
         /**

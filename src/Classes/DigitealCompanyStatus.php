@@ -645,9 +645,88 @@ if (!class_exists('DigitealCompanyStatus', false)) {
                 $this->updateValue('contactPersonEmail', $username);
             }
 
-            if ($this->restGenerateWebhook('PAYMENT_INITIATED', $validationUrl, $username, $password)) {
-                if ($this->restGenerateWebhook('PAYMENT_INITIATION_ERROR', $errorUrl, $username, $password)) {
-                    return true;
+            if (!$this->restGenerateWebhook('PAYMENT_INITIATED', $validationUrl, $username, $password)) {
+                return false;
+            }
+
+            if (!$this->restGenerateWebhook('PAYMENT_INITIATION_ERROR', $errorUrl, $username, $password)) {
+                return false;
+            }
+
+            $this->pushWebhookCredentials($username, $password);
+
+            return true;
+        }
+
+        /**
+         * Ask Digiteal to authenticate the calls it makes to the webhooks of this shop.
+         *
+         * A failure here is not fatal : the webhooks are registered and keep working, they just
+         * stay unauthenticated, which the configuration page then reports to the merchant.
+         *
+         * @param $username
+         * @param $password
+         *
+         * @throws \Exception
+         *
+         * @return bool
+         */
+        public function pushWebhookCredentials($username, $password)
+        {
+            $auth = new DigitealWebhookAuth();
+            $credentials = $auth->generateCredentials();
+
+            if ($this->restSetWebhookCredentials($credentials[0], $credentials[1], $username, $password)) {
+                $auth->setRequired(true);
+                $auth->clearRejected();
+
+                return true;
+            }
+
+            $auth->setRequired(false);
+            DigitealLogger::logError('[webhook] Digiteal refused the webhook credentials : the notifications of this shop stay unauthenticated');
+
+            return false;
+        }
+
+        /**
+         * Call API to set the credentials Digiteal uses to call the webhooks.
+         *
+         * Only the credentials are sent : PUT /api/v1/webhook/configuration overrides them alone,
+         * where POST on the same route would drop every webhook already configured for the
+         * company, including those of other Digiteal integrations.
+         *
+         * @param $login
+         * @param $secret
+         * @param $username
+         * @param $password
+         *
+         * @throws \Exception
+         *
+         * @return bool
+         */
+        private function restSetWebhookCredentials($login, $secret, $username, $password)
+        {
+            $client = new DigitealRest();
+
+            $requestData = [
+                'login'    => $login,
+                'password' => $secret,
+            ];
+            $authData = $username.':'.$password;
+            if (false !== ($response = $client->put('/api/v1/webhook/configuration', $requestData, $authData))) {
+                if (is_array($response)) {
+                    $errorCode = DigitealTools::findInArray('errorCode', $response);
+                    if (isset($errorCode)) {
+                        DigitealLogger::logError('[webhook] Setting the webhook credentials failed : '.var_export($response, true));
+
+                        return false;
+                    }
+
+                    $success = DigitealTools::findInArray('success', $response);
+                    if (isset($success) && $success == true) {
+                        return true;
+                    }
                 }
             }
 

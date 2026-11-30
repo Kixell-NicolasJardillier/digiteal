@@ -16,6 +16,7 @@
  */
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealLogger.php';
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealTools.php';
+require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealWebhookAuth.php';
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealWebhook.php';
 
 /**
@@ -59,6 +60,11 @@ class DigitealNotifyModuleFrontController extends ModuleFrontController
     public function postProcess()
     {
         DigitealLogger::logInfo('[notify] postProcess called');
+
+        $auth = new DigitealWebhookAuth();
+        if (!$auth->guard('notify')) {
+            DigitealWebhookAuth::sendUnauthorized();
+        }
 
         $outcome = DigitealWebhook::handlePaymentInitiated(false);
 

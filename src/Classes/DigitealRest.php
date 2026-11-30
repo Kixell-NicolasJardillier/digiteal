@@ -73,6 +73,24 @@ if (!class_exists('DigitealRest', false)) {
         }
 
         /**
+         * @param      $target
+         * @param      $data
+         * @param null $auth
+         *
+         * @return array|false|mixed|null
+         */
+        public function put($target, $data, $auth = null)
+        {
+            try {
+                return $this->callCurl($target, json_encode($data), $auth, 'PUT');
+            } catch (Exception $e) {
+                DigitealLogger::logError('[Exception] DigitealRest:put : '.$e->getMessage());
+            }
+
+            return false;
+        }
+
+        /**
          * @param $target
          * @param $data
          *
@@ -100,15 +118,16 @@ if (!class_exists('DigitealRest', false)) {
         }
 
         /**
-         * @param      $target
-         * @param null $data
-         * @param null $auth
+         * @param        $target
+         * @param null   $data
+         * @param null   $auth
+         * @param string $method Overrides the HTTP verb cURL would pick from $data
          *
          * @throws Exception
          *
          * @return array|mixed|null
          */
-        private function callCurl($target, $data = null, $auth = null)
+        private function callCurl($target, $data = null, $auth = null, $method = null)
         {
             $url = self::getEndPoint().$target;
 
@@ -133,6 +152,9 @@ if (!class_exists('DigitealRest', false)) {
             if (!is_null($data)) {
                 $options[CURLOPT_POST] = true;
                 $options[CURLOPT_POSTFIELDS] = $data;
+            }
+            if (!is_null($method)) {
+                $options[CURLOPT_CUSTOMREQUEST] = $method;
             }
             curl_setopt_array($curl, $options);
 

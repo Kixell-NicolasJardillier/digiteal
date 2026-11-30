@@ -68,11 +68,11 @@ class DigitealConfirmationModuleFrontController extends ModuleFrontController
         }
 
         DigitealLogger::logInfo('[confirmation] postProcess called');
-        if ($digiteal_elapsed_time > 0 && Tools::getIsset('cart_id')) {
-            $cart_id = Tools::getValue('cart_id');
-            $cart = new Cart((int) $cart_id);
+        $cart_id = (int) Tools::getValue('cart_id');
+        if ($digiteal_elapsed_time > 0 && $cart_id > 0) {
+            $cart = new Cart($cart_id);
             DigitealLogger::logInfo('[confirmation] $cart_id = '.$cart_id);
-            if (Validate::isLoadedObject($cart)) {
+            if (DigitealTools::isCartAccessAllowed($cart)) {
                 $order_id = DigitealTools::getOrderIdByCartId($cart_id);
                 $order = new Order((int) $order_id);
                 DigitealLogger::logInfo('[confirmation] $order_id = '.$order_id);
@@ -100,7 +100,7 @@ class DigitealConfirmationModuleFrontController extends ModuleFrontController
                         $ajax_call = Context::getContext()->link->getModuleLink(
                             'digiteal',
                             'confirmation',
-                            ['ajax' => true, 'cart_id' => $cart->id, 'elapsed' => $digiteal_elapsed_time],
+                            DigitealTools::getCartQuery($cart, ['ajax' => true, 'elapsed' => $digiteal_elapsed_time]),
                             true
                         );
                         $digiteal_default_url_redirect = DigitealTools::digitealPageLink('history');
@@ -119,7 +119,7 @@ class DigitealConfirmationModuleFrontController extends ModuleFrontController
                     }
                 }
             } else {
-                DigitealLogger::logError('[confirmation] Cart not loaded properly, cart id : '.$cart_id);
+                DigitealLogger::logError('[confirmation] Cart '.$cart_id.' does not belong to this visitor, or is not loaded properly');
                 $page = DigitealTools::digitealPageLink('history');
                 DigitealTools::digitealRedirect($page, $this->ajax);
             }

@@ -34,6 +34,11 @@
             <p>{$messageError|escape:'htmlall':'UTF-8'}</p>
         </div>
     {/if}
+    {if isset($messageWarning)}
+        <div class="panel digiteal-alert">
+            <p>{$messageWarning|escape:'htmlall':'UTF-8'}</p>
+        </div>
+    {/if}
 
     <div class="panel">
         <form id="configuration_form" class="defaultForm form-horizontal digiteal" method="post" action="{$form_action|escape:'htmlall':'UTF-8'}">

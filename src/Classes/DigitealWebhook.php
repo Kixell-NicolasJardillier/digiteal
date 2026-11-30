@@ -158,19 +158,25 @@ if (!class_exists('DigitealWebhook', false)) {
             // Retrieve currency used
             $currency = $payload['paymentRequestInformation']['currency'];
             $currency_id = Currency::getIdByIsoCode($currency);
+            if (!$currency_id) {
+                DigitealLogger::logError('[webhook] Unknown currency '.var_export($currency, true).' for cart '.$cart_id);
 
-            // Real paid through payment gateway.
-            $total_paid = (float) $payload['paymentRequestInformation']['amountInCents'] / 100;
-
-            // Compare with only two digits the total amount of the cart and the total really paid by the customer.
-            // Then re-assign the total amount of the cart to the variable $total_paid used to validate the order.
-            // The aim is to avoid somme decimals problems that could occur with some versions of Prestashop.
-            $cart_total_two_digits = (float) ((int) ($cart->getOrderTotal() * 100)) / 100;
-            if ($cart_total_two_digits === $total_paid) {
-                $total_paid = $cart->getOrderTotal();
+                return 'Unknown currency';
             }
 
-            DigitealLogger::logInfo('[webhook] Remittance info amount '.$total_paid);
+            $notified_cents = (int) $payload['paymentRequestInformation']['amountInCents'];
+            $cart_total = (float) $cart->getOrderTotal();
+            $cart_cents = (int) round($cart_total * 100);
+
+            if (abs($cart_cents - $notified_cents) > 1) {
+                DigitealLogger::logError('[webhook] Notified amount of '.$notified_cents.' cents does not match the total of cart '.$cart_id.', '.$cart_cents.' cents');
+
+                return 'Notified amount does not match the cart total';
+            }
+
+            $total_paid = $cart_total;
+
+            DigitealLogger::logInfo('[webhook] Notified amount '.$notified_cents.' cents, cart total '.$cart_cents.' cents');
 
             // Set the title of the order transaction that will displayed in the backoffice
             $title = $payload['paymentMethod'].' [Digiteal]';
