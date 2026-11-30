@@ -12,10 +12,11 @@
  * @copyright Copyright © 2021 - SARL Kixell
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  *
- * @version   1.0.5
+ * @version   1.0.6
  */
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealLogger.php';
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealTools.php';
+require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealWebhookAuth.php';
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealWebhook.php';
 
 /**
@@ -59,6 +60,11 @@ class DigitealNotifyModuleFrontController extends ModuleFrontController
     public function postProcess()
     {
         DigitealLogger::logInfo('[notify] postProcess called');
+
+        $auth = new DigitealWebhookAuth();
+        if (!$auth->guard('notify')) {
+            DigitealWebhookAuth::sendUnauthorized();
+        }
 
         $outcome = DigitealWebhook::handlePaymentInitiated(false);
 

@@ -12,7 +12,7 @@
  * @copyright Copyright © 2021 - SARL Kixell
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  *
- * @version   1.0.5
+ * @version   1.0.6
  */
 
 /*
@@ -26,6 +26,11 @@
  */
 require_once dirname(dirname(dirname(__FILE__))).'/config/config.inc.php';
 require_once dirname(__FILE__).'/digiteal.php';
+
+$digitealWebhookAuth = new DigitealWebhookAuth();
+if (!$digitealWebhookAuth->guard('error')) {
+    DigitealWebhookAuth::sendUnauthorized();
+}
 
 $outcome = DigitealWebhook::handlePaymentInitiationError();
 

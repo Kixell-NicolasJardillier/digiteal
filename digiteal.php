@@ -12,7 +12,7 @@
  * @copyright Copyright © 2021 - SARL Kixell
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  *
- * @version   1.0.5
+ * @version   1.0.6
  */
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -56,7 +56,7 @@ class Digiteal extends PaymentModule
     public function __construct()
     {
         $this->name = 'digiteal';
-        $this->version = '1.0.5';
+        $this->version = '1.0.6';
         $this->tab = 'payments_gateways';
         $this->author = 'Kixell';
         $this->controllers = ['redirect', 'confirmation', 'validation', 'error', 'notify', 'notifyerror'];
@@ -532,6 +532,40 @@ class Digiteal extends PaymentModule
     }
 
     /**
+     * Warning to display when Digiteal does not authenticate the notifications it sends.
+     *
+     * The webhook records the order and marks it paid out of the posted payload alone, so an
+     * unauthenticated webhook lets anybody have an order recorded as paid. The credentials can
+     * only be pushed to Digiteal with those of the merchant, which the module never stores :
+     * shops configured before this mechanism existed therefore have to finalize the
+     * configuration again.
+     *
+     * @return string|null
+     */
+    private function getWebhookAuthWarning()
+    {
+        $auth = new DigitealWebhookAuth();
+
+        if (!$auth->isRequired()) {
+            if (!$this->companyStatus->getModuleReady()) {
+                return null;
+            }
+
+            return $this->l('Security : Digiteal does not authenticate the payment notifications it sends to your shop, which means anyone could have an order recorded as paid. Finalize the configuration again below, with your Digiteal credentials, to close that hole.');
+        }
+
+        $rejectedAt = $auth->getRejectedAt();
+        if ('' !== $rejectedAt) {
+            return sprintf(
+                $this->l('A payment notification was refused on %s because it did not carry the expected credentials. If orders are missing, finalize the configuration again below with your Digiteal credentials.'),
+                $rejectedAt
+            );
+        }
+
+        return null;
+    }
+
+    /**
      * URL Digiteal has to call for a PAYMENT_INITIATED notification.
      *
      * Served by a front controller rather than by modules/digiteal/validation.php : as from
@@ -604,6 +638,8 @@ class Digiteal extends PaymentModule
 
         if (Tools::isSubmit(self::REINITIALIZE_MODULE)) {
             $this->companyStatus->emptyAndReload();
+            $webhookAuth = new DigitealWebhookAuth();
+            $webhookAuth->reset();
             $smartyVars['messageSuccess'] = $this->l('The module has been successfully reset.');
         } elseif (Tools::isSubmit(self::SUBMIT_STEP_1)) {
             if (Tools::getIsset('vatNumber')) {
@@ -687,6 +723,11 @@ class Digiteal extends PaymentModule
                     $smartyVars['messageError'] = $this->l('Please, make sure you have filled in the right information.');
                 }
             }
+        }
+
+        $webhookWarning = $this->getWebhookAuthWarning();
+        if (null !== $webhookWarning) {
+            $smartyVars['messageWarning'] = $webhookWarning;
         }
 
         $smartyVars['kdmode'] = $this->companyStatus->getMode();

@@ -10,7 +10,7 @@
 * @copyright Copyright © 2021 - SARL Kixell
 * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
 * @package   digiteal
-* @version   1.0.5
+* @version   1.0.6
 *}
 
 <div class="bootstrap">
@@ -32,6 +32,11 @@
     {if isset($messageError)}
         <div class="panel digiteal-alert">
             <p>{$messageError|escape:'htmlall':'UTF-8'}</p>
+        </div>
+    {/if}
+    {if isset($messageWarning)}
+        <div class="panel digiteal-alert">
+            <p>{$messageWarning|escape:'htmlall':'UTF-8'}</p>
         </div>
     {/if}
 
