@@ -12,7 +12,7 @@
  * @copyright Copyright © 2021 - SARL Kixell
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  *
- * @version   1.0.6
+ * @version   1.0.7
  */
 
 /*
@@ -32,6 +32,4 @@ if (!$digitealWebhookAuth->guard('error')) {
     DigitealWebhookAuth::sendUnauthorized();
 }
 
-$outcome = DigitealWebhook::handlePaymentInitiationError();
-
-exit('<p style="display: none">'.$outcome.'</p>');
+DigitealWebhook::respond('error', DigitealWebhook::handlePaymentInitiationError());

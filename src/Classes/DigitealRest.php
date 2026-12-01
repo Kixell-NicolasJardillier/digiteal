@@ -12,7 +12,7 @@
  * @copyright Copyright © 2021 - SARL Kixell
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  *
- * @version   1.0.6
+ * @version   1.0.7
  */
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -21,6 +21,16 @@ if (!defined('_PS_VERSION_')) {
 if (!class_exists('DigitealRest', false)) {
     class DigitealRest
     {
+        /**
+         * Kixell integrator id on the production platform of Digiteal.
+         */
+        const INTEGRATOR_ID_PROD = 19848369;
+
+        /**
+         * Kixell integrator id on the test platform of Digiteal.
+         */
+        const INTEGRATOR_ID_TEST = 27301;
+
         /**
          * @var int
          */
@@ -32,6 +42,26 @@ if (!class_exists('DigitealRest', false)) {
         private $timeout = 45;
 
         /**
+         * HTTP status of the last call, 0 when no answer was received.
+         *
+         * @var int
+         */
+        private $lastHttpCode = 0;
+
+        /**
+         * HTTP status of the last call made with this client.
+         *
+         * Lets a caller tell credentials Digiteal refused (401, 403) from a resource it does not
+         * have (404), which the decoded body alone does not always say.
+         *
+         * @return int
+         */
+        public function getLastHttpCode()
+        {
+            return $this->lastHttpCode;
+        }
+
+        /**
          * @return string
          */
         public static function getEndPoint($mode = null)
@@ -40,18 +70,6 @@ if (!class_exists('DigitealRest', false)) {
                 return 'https://test.digiteal.eu';
             } else {
                 return 'https://api.digiteal.eu';
-            }
-        }
-
-        /**
-         * @return string
-         */
-        public static function getDigitealConfig($mode = null)
-        {
-            if (Configuration::get('KD_MODE') || $mode) {
-                return 'YToxOntzOjU6ImtwaWlkIjtpOjI3MzAxO30=';
-            } else {
-                return 'YToxOntzOjU6ImtwaWlkIjtpOjE5ODQ4MzY5O30=';
             }
         }
 
@@ -92,15 +110,18 @@ if (!class_exists('DigitealRest', false)) {
         }
 
         /**
-         * @param $target
-         * @param $data
+         * @param      $target
+         * @param      $data
+         * @param null $auth
          *
          * @return array|false|mixed|null
          */
-        public function get($target, $data)
+        public function get($target, $data, $auth = null)
         {
             try {
-                return $this->callCurl($target.'?'.http_build_query($data));
+                $query = is_array($data) && count($data) > 0 ? '?'.http_build_query($data) : '';
+
+                return $this->callCurl($target.$query, null, $auth);
             } catch (Exception $e) {
                 DigitealLogger::logError('[Exception] DigitealRest:get : '.$e->getMessage());
             }
@@ -108,14 +129,20 @@ if (!class_exists('DigitealRest', false)) {
             return false;
         }
 
+        /**
+         * Integrator id of Kixell, written in the configuration at install time.
+         *
+         * @param bool|null $mode True for the test platform, otherwise the mode configured
+         *
+         * @return int
+         */
         public static function getConf($mode = null)
         {
-            $conf = unserialize(base64_decode(self::getDigitealConfig($mode)));
-            if (isset($conf['kpiid']) && is_int($conf['kpiid'])) {
-                return (int) $conf['kpiid'];
+            if (Configuration::get('KD_MODE') || $mode) {
+                return self::INTEGRATOR_ID_TEST;
             }
 
-            return false;
+            return self::INTEGRATOR_ID_PROD;
         }
 
         /**
@@ -131,6 +158,7 @@ if (!class_exists('DigitealRest', false)) {
         private function callCurl($target, $data = null, $auth = null, $method = null)
         {
             $url = self::getEndPoint().$target;
+            $this->lastHttpCode = 0;
 
             $headers = [
                 'Content-type: application/json',
@@ -163,10 +191,13 @@ if (!class_exists('DigitealRest', false)) {
             $info = curl_getinfo($curl);
 
             $http_code = $info['http_code'];
+            $this->lastHttpCode = (int) $http_code;
             if (!in_array($http_code, [200, 401, 403, 404, 500])) {
                 $error = curl_error($curl);
                 $errno = curl_errno($curl);
-                curl_close($curl);
+                if (PHP_VERSION_ID < 80000) {
+                    curl_close($curl);
+                }
                 $msg = "Call to URL $url failed with unexpected status: {$info['http_code']}";
                 if ($raw_response) {
                     $msg .= ", raw response: $raw_response";
@@ -178,18 +209,17 @@ if (!class_exists('DigitealRest', false)) {
 
                 $msg .= ', cURL info: '.print_r($info, true);
 
-                throw new Exception($msg, '-1');
+                throw new Exception($msg, -1);
             }
 
-            $response = json_decode($raw_response, true);
+            $response = json_decode((string) $raw_response, true);
             if (!is_array($response)) {
-                $response['success'] = false;
                 $errno = curl_errno($curl);
-                if (empty($errno) && $http_code === 200) {
-                    $response['success'] = true;
-                }
+                $response = ['success' => empty($errno) && $http_code === 200];
             }
-            curl_close($curl);
+            if (PHP_VERSION_ID < 80000) {
+                curl_close($curl);
+            }
 
             return $response;
         }

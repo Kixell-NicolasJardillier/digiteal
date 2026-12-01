@@ -12,7 +12,7 @@
  * @copyright Copyright © 2021 - SARL Kixell
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  *
- * @version   1.0.6
+ * @version   1.0.7
  */
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -515,11 +515,18 @@ if (!class_exists('DigitealCompanyStatus', false)) {
          */
         public function getPaymentMethodsAsArray()
         {
-            if (!empty($this->paymentMethods)) {
-                return json_decode($this->paymentMethods, true);
+            if (empty($this->paymentMethods)) {
+                return [];
             }
 
-            return [];
+            $methods = json_decode($this->paymentMethods, true);
+            if (!is_array($methods)) {
+                return [];
+            }
+
+            return array_values(DigitealPaymentMethod::cleanPaymentMethods(
+                array_map('strtoupper', array_filter($methods, 'is_string'))
+            ));
         }
 
         /**
@@ -527,15 +534,12 @@ if (!class_exists('DigitealCompanyStatus', false)) {
          */
         public function getPaymentMethodsLogos()
         {
-            if (!empty($this->paymentMethods)) {
-                $payment_methods = json_decode($this->paymentMethods, true);
-                sort($payment_methods);
-                $str = implode('-', $payment_methods);
-
-                return strtolower($str);
+            $payment_methods = $this->getPaymentMethodsAsArray();
+            if (count($payment_methods) === 0) {
+                return null;
             }
 
-            return null;
+            return strtolower(implode('-', $payment_methods));
         }
 
         /**
@@ -543,11 +547,13 @@ if (!class_exists('DigitealCompanyStatus', false)) {
          */
         public function getIbansAsArray()
         {
-            if (!empty($this->ibans)) {
-                return json_decode($this->ibans, true);
+            if (empty($this->ibans)) {
+                return [];
             }
 
-            return [];
+            $ibans = json_decode($this->ibans, true);
+
+            return is_array($ibans) ? array_values(array_filter($ibans, 'is_string')) : [];
         }
 
         /**
@@ -581,6 +587,7 @@ if (!class_exists('DigitealCompanyStatus', false)) {
                             $this->integratorId = DigitealTools::findInArray('integratorId', $response);
 
                             $ibans = DigitealTools::findInArray('ibans', $response, []);
+                            $ibans = is_array($ibans) ? array_values(array_filter($ibans, 'is_string')) : [];
                             if (count($ibans) === 1) {
                                 $this->selectedIban = $ibans[0];
                             } else {
@@ -610,11 +617,12 @@ if (!class_exists('DigitealCompanyStatus', false)) {
          */
         public function generateCompanyRegistrationLink()
         {
-            $url = '/#/register/'.$this->contactPersonEmail
-                .'/?vatNumber='.$this->vatNumber
-                .'&companyName='.$this->companyName
-                .'&paymentMethods='.$this->paymentMethods
-                .'&integratorID='.$this->getKpiid()
+            $email = str_replace(['%40', '%2B'], ['@', '+'], rawurlencode((string) $this->contactPersonEmail));
+            $url = '/#/register/'.$email
+                .'/?vatNumber='.rawurlencode((string) $this->vatNumber)
+                .'&companyName='.rawurlencode((string) $this->companyName)
+                .'&paymentMethods='.rawurlencode((string) $this->paymentMethods)
+                .'&integratorID='.(int) $this->getKpiid()
                 .'&forBusiness=true&pack=START';
             $this->updateValue('companyRegistrationLink', $url);
             $this->load();
@@ -625,25 +633,48 @@ if (!class_exists('DigitealCompanyStatus', false)) {
         /**
          * Call API to configure PAYMENT_INITIATED and PAYMENT_INITIATION_ERROR webhook.
          *
-         * @param $validationUrl
-         * @param $errorUrl
-         * @param $username
-         * @param $password
+         * Digiteal attaches the webhooks to the company of the account used to call it, whatever
+         * VAT number the module is configured with. A Digiteal account of another company would
+         * receive the notifications of this shop while the payments are made to the configured
+         * one, so that no order is ever recorded. The company of the account is therefore read
+         * first and nothing is written when Digiteal reports another VAT number. A company that
+         * has no webhook configuration yet may not report it : it is then read again once the
+         * webhooks are registered, before anything else is pushed or stored.
+         *
+         * The credentials authenticating the notifications are only pushed when both URLs use
+         * HTTPS : the webhooks are registered either way, so that a shop without SSL keeps
+         * receiving its orders.
+         *
+         * @param string      $validationUrl
+         * @param string      $errorUrl
+         * @param string      $username
+         * @param string      $password
+         * @param string|null $otherCompanyVat Set to the VAT number Digiteal reports for the account when it is not the configured one
          *
          * @throws \Exception
          *
          * @return bool
          */
-        public function generateWebhookConfiguration($validationUrl, $errorUrl, $username, $password)
+        public function generateWebhookConfiguration($validationUrl, $errorUrl, $username, $password, &$otherCompanyVat = null)
         {
+            $otherCompanyVat = null;
             if (empty($username) && empty($password)) {
                 return false;
             }
 
-            // TODO = MUST BE THE SAME
-            if ($this->contactPersonEmail !== $username) {
-                $this->contactPersonEmail = $username;
-                $this->updateValue('contactPersonEmail', $username);
+            $account = $this->restGetWebhookConfiguration($username, $password);
+            if (in_array($account['status'], [401, 403], true)) {
+                DigitealLogger::logError('[webhook] Digiteal refused the account entered to configure the webhooks');
+
+                return false;
+            }
+
+            $accountVat = self::getConfigurationVatNumber($account['config']);
+            if ($this->isOtherCompanyVat($accountVat)) {
+                $otherCompanyVat = $accountVat;
+                DigitealLogger::logError('[webhook] The Digiteal account entered belongs to the company '.$accountVat.', not to '.$this->vatNumber.' : nothing registered');
+
+                return false;
             }
 
             if (!$this->restGenerateWebhook('PAYMENT_INITIATED', $validationUrl, $username, $password)) {
@@ -654,7 +685,27 @@ if (!class_exists('DigitealCompanyStatus', false)) {
                 return false;
             }
 
-            $this->pushWebhookCredentials($username, $password);
+            if ('' === $accountVat) {
+                $registered = $this->restGetWebhookConfiguration($username, $password);
+                $accountVat = self::getConfigurationVatNumber($registered['config']);
+                if ($this->isOtherCompanyVat($accountVat)) {
+                    $otherCompanyVat = $accountVat;
+                    DigitealLogger::logError('[webhook] The webhooks have been registered for the company '.$accountVat.' instead of '.$this->vatNumber.' : the Digiteal account entered belongs to another company');
+
+                    return false;
+                }
+            }
+
+            if ($this->contactPersonEmail !== $username) {
+                $this->contactPersonEmail = $username;
+                $this->updateValue('contactPersonEmail', $username);
+            }
+
+            if (DigitealWebhookAuth::isSecureUrl($validationUrl) && DigitealWebhookAuth::isSecureUrl($errorUrl)) {
+                $this->pushWebhookCredentials($username, $password);
+            } else {
+                DigitealLogger::logWarning('[webhook] Notification URLs not served over HTTPS : the credentials are not sent to Digiteal, which would transmit them in clear');
+            }
 
             return true;
         }
@@ -676,18 +727,138 @@ if (!class_exists('DigitealCompanyStatus', false)) {
         {
             $auth = new DigitealWebhookAuth();
             $credentials = $auth->generateCredentials();
-
-            if ($this->restSetWebhookCredentials($credentials[0], $credentials[1], $username, $password)) {
-                $auth->setRequired(true);
-                $auth->clearRejected();
-
-                return true;
+            if (false === $credentials) {
+                return false;
             }
 
-            $auth->setRequired(false);
-            DigitealLogger::logError('[webhook] Digiteal refused the webhook credentials : the notifications of this shop stay unauthenticated');
+            if (!$this->restSetWebhookCredentials($credentials[0], $credentials[1], $username, $password)) {
+                DigitealLogger::logError('[webhook] Digiteal refused the webhook credentials : the notifications of this shop stay unauthenticated');
+
+                return false;
+            }
+
+            $registered = $this->restGetWebhookLogin($username, $password);
+            if ($registered !== $credentials[0]) {
+                DigitealLogger::logError('[webhook] Digiteal accepted the webhook credentials but does not report them back : notifications stay accepted without authentication, push the credentials again from the configuration page');
+
+                return false;
+            }
+
+            $auth->setConfirmed(true);
+
+            return true;
+        }
+
+        /**
+         * Login Digiteal reports for the webhook configuration of the company.
+         *
+         * Read back after pushing the credentials, so that the module never starts refusing
+         * notifications on a pair Digiteal did not actually record : such a notification would be
+         * refused again at each hourly retry Digiteal makes, which would mean a lost order.
+         *
+         * @param $username
+         * @param $password
+         *
+         * @return string|false
+         */
+        private function restGetWebhookLogin($username, $password)
+        {
+            $result = $this->restGetWebhookConfiguration($username, $password);
+            if (is_array($result['config']) && isset($result['config']['login']) && is_string($result['config']['login'])) {
+                return $result['config']['login'];
+            }
 
             return false;
+        }
+
+        /**
+         * Webhook configuration of the company a Digiteal account belongs to.
+         *
+         * GET /api/v1/webhook answers for the company of the account used to call it ; its
+         * documentation states that the answer carries the vatNumber and the identificationNumber
+         * of that company.
+         *
+         * @param string $username
+         * @param string $password
+         *
+         * @return array HTTP status under "status", decoded configuration or null under "config"
+         */
+        private function restGetWebhookConfiguration($username, $password)
+        {
+            $client = new DigitealRest();
+            $response = $client->get('/api/v1/webhook', [], $username.':'.$password);
+
+            return [
+                'status' => $client->getLastHttpCode(),
+                'config' => is_array($response) && !isset($response['errorCode']) ? $response : null,
+            ];
+        }
+
+        /**
+         * VAT number of the company a webhook configuration belongs to, as Digiteal reports it.
+         *
+         * Read from vatNumber, or from an identificationNumber of the VAT scheme such as
+         * "FR:VAT:FR09818312563".
+         *
+         * @param mixed $config
+         *
+         * @return string Empty when Digiteal does not tell
+         */
+        private static function getConfigurationVatNumber($config)
+        {
+            if (!is_array($config)) {
+                return '';
+            }
+
+            if (isset($config['vatNumber']) && is_string($config['vatNumber'])) {
+                $vatNumber = self::normalizeVatNumber($config['vatNumber']);
+                if ('' !== $vatNumber) {
+                    return $vatNumber;
+                }
+            }
+
+            if (isset($config['identificationNumber']) && is_string($config['identificationNumber'])
+                && 1 === preg_match('/^[A-Z]{2}:VAT:(.+)$/i', $config['identificationNumber'], $matches)) {
+                return self::normalizeVatNumber($matches[1]);
+            }
+
+            return '';
+        }
+
+        /**
+         * Is this VAT number, reported by Digiteal, the one of another company than the configured one ?
+         *
+         * Only a VAT number Digiteal actually reported can block the configuration : an empty
+         * one means Digiteal did not tell, which must not prevent a merchant from configuring.
+         *
+         * @param string $vatNumber
+         *
+         * @return bool
+         */
+        private function isOtherCompanyVat($vatNumber)
+        {
+            $configured = self::normalizeVatNumber($this->vatNumber);
+            $reported = self::normalizeVatNumber($vatNumber);
+            if ('' === $configured || '' === $reported || $configured === $reported) {
+                return false;
+            }
+
+            return preg_replace('/^[A-Z]{2}/', '', $configured) !== preg_replace('/^[A-Z]{2}/', '', $reported);
+        }
+
+        /**
+         * Uppercase VAT number without spaces, dots or dashes.
+         *
+         * The country prefix is optional in what the merchant enters, Digiteal always returns it :
+         * isOtherCompanyVat() compares the numbers with and without it.
+         *
+         * @param mixed $vatNumber
+         *
+         * @return string
+         */
+        private static function normalizeVatNumber($vatNumber)
+        {
+            return is_string($vatNumber) ? preg_replace('/[^A-Z0-9]/', '', strtoupper($vatNumber)) : '';
         }
 
         /**

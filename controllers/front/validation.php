@@ -12,7 +12,7 @@
  * @copyright Copyright © 2021 - SARL Kixell
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  *
- * @version   1.0.6
+ * @version   1.0.7
  */
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealLogger.php';
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealTools.php';
@@ -38,8 +38,7 @@ class DigitealValidationModuleFrontController extends ModuleFrontController
             if (DigitealTools::isCartAccessAllowed($cart)) {
                 $order_id = DigitealTools::getOrderIdByCartId($cart_id);
                 $order = new Order((int) $order_id);
-                if (Validate::isLoadedObject($order)) {
-                    // Redirect to order confirmation
+                if (Validate::isLoadedObject($order) && DigitealTools::canRevealOrderKey($cart, $order)) {
                     Tools::redirect('index.php?controller=order-confirmation&id_cart='.(int) $cart->id.'&id_module='.(int) $this->module->id.'&id_order='.(int) $order->id.'&key='.$order->secure_key);
                 } else {
                     DigitealLogger::logError('[validation] Order not loaded properly, cart_id : '.$cart_id.', $order_id : '.$order_id);
