@@ -12,7 +12,7 @@
  * @copyright Copyright © 2021 - SARL Kixell
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  *
- * @version   1.0.6
+ * @version   1.0.7
  */
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealLogger.php';
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealTools.php';
@@ -22,13 +22,26 @@ require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealTools.php';
  */
 class DigitealConfirmationModuleFrontController extends ModuleFrontController
 {
+    /**
+     * Longest time, in seconds, the buyer waits for the order once back from Digiteal.
+     *
+     * The order is recorded by the PAYMENT_INITIATED notification, which Digiteal sends once
+     * the payment is confirmed : on the test platform it arrived 10 seconds after the buyer was
+     * back, exactly when the former 10 second wait ran out. The page polls every second and
+     * moves on to the order confirmation as soon as the order exists, so a longer wait only
+     * matters when the notification is late.
+     */
+    const WAIT_SECONDS = 60;
+
     public $ssl = true;
 
     public function __construct()
     {
         $this->ajax = Tools::getIsset('ajax') && Tools::getValue('ajax') ? true : false;
-        $this->display_column_left = false;
-        $this->display_column_right = version_compare(_PS_VERSION_, '1.6', '<');
+        if (property_exists($this, 'display_column_left')) {
+            $this->display_column_left = false;
+            $this->display_column_right = version_compare(_PS_VERSION_, '1.6', '<');
+        }
         parent::__construct();
     }
 
@@ -50,10 +63,10 @@ class DigitealConfirmationModuleFrontController extends ModuleFrontController
     public function initHeader()
     {
         parent::initHeader();
-        session_cache_limiter('private_no_expire');
         header('Cache-Control: post-check=0, pre-check=0', false);
         header('Cache-Control: no-store, no-cache, must-revalidate');
         header('Pragma: no-cache');
+        header('Referrer-Policy: no-referrer');
     }
 
     /**
@@ -62,21 +75,24 @@ class DigitealConfirmationModuleFrontController extends ModuleFrontController
      */
     public function postProcess()
     {
-        $digiteal_elapsed_time = 10;
+        $digiteal_elapsed_time = self::WAIT_SECONDS;
         if ($this->ajax && Tools::getIsset('elapsed')) {
-            $digiteal_elapsed_time = (int) Tools::getValue('elapsed') - 1;
+            $digiteal_elapsed_time = min(self::WAIT_SECONDS, (int) Tools::getValue('elapsed') - 1);
         }
 
         DigitealLogger::logInfo('[confirmation] postProcess called');
         $cart_id = (int) Tools::getValue('cart_id');
-        if ($digiteal_elapsed_time > 0 && $cart_id > 0) {
+        if ($cart_id > 0) {
             $cart = new Cart($cart_id);
             DigitealLogger::logInfo('[confirmation] $cart_id = '.$cart_id);
             if (DigitealTools::isCartAccessAllowed($cart)) {
                 $order_id = DigitealTools::getOrderIdByCartId($cart_id);
                 $order = new Order((int) $order_id);
                 DigitealLogger::logInfo('[confirmation] $order_id = '.$order_id);
-                if (Validate::isLoadedObject($order)) {
+                if (Validate::isLoadedObject($order) && !DigitealTools::canRevealOrderKey($cart, $order)) {
+                    DigitealLogger::logInfo('[confirmation] Order '.(int) $order->id.' placed more than an hour ago, visitor not logged in : redirected to the order history');
+                    DigitealTools::digitealRedirect(DigitealTools::digitealPageLink('history'), $this->ajax);
+                } elseif (Validate::isLoadedObject($order)) {
                     DigitealLogger::logInfo('[confirmation] redirect order confirmation');
                     // Redirect to order confirmation
                     $query = [
@@ -87,11 +103,16 @@ class DigitealConfirmationModuleFrontController extends ModuleFrontController
                     ];
                     $page = DigitealTools::digitealPageLink('order-confirmation', $query);
                     DigitealTools::digitealRedirect($page, $this->ajax);
+                } elseif ($digiteal_elapsed_time <= 0) {
+                    DigitealLogger::logWarning('[confirmation] No order for cart '.$cart_id.' after '.self::WAIT_SECONDS.' seconds : redirected to the order history');
+                    DigitealTools::digitealRedirect(DigitealTools::digitealPageLink('history'), $this->ajax);
                 } else { // Webhook still not called or in progress
-                    DigitealLogger::logInfo('[confirmation] Order not loaded, cart_id : '.$cart_id).', start waiting ... ';
+                    DigitealLogger::logInfo('[confirmation] Order not loaded, cart_id : '.$cart_id.', start waiting ...');
 
                     if ($this->ajax) {
-                        ob_end_clean();
+                        if (ob_get_level() > 0) {
+                            ob_end_clean();
+                        }
                         header('Content-Type: application/json');
                         exit(json_encode([
                             'elapsed' => $digiteal_elapsed_time,
@@ -100,7 +121,7 @@ class DigitealConfirmationModuleFrontController extends ModuleFrontController
                         $ajax_call = Context::getContext()->link->getModuleLink(
                             'digiteal',
                             'confirmation',
-                            DigitealTools::getCartQuery($cart, ['ajax' => true, 'elapsed' => $digiteal_elapsed_time]),
+                            ['ajax' => true, 'elapsed' => $digiteal_elapsed_time, 'cart_id' => (int) $cart->id],
                             true
                         );
                         $digiteal_default_url_redirect = DigitealTools::digitealPageLink('history');
@@ -108,6 +129,7 @@ class DigitealConfirmationModuleFrontController extends ModuleFrontController
                             'digiteal_elapsed_time_url'     => base64_encode($ajax_call),
                             'digiteal_default_url_redirect' => base64_encode($digiteal_default_url_redirect),
                             'digiteal_elapsed_time'         => $digiteal_elapsed_time,
+                            'digiteal_token'                => (string) DigitealTools::getCartToken($cart->id),
                             'digiteal_fallback_url'         => $digiteal_default_url_redirect,
                         ];
                         $this->context->smarty->assign($smarty_vars);

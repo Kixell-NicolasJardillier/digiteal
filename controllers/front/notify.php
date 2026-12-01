@@ -12,7 +12,7 @@
  * @copyright Copyright © 2021 - SARL Kixell
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  *
- * @version   1.0.6
+ * @version   1.0.7
  */
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealLogger.php';
 require_once _PS_MODULE_DIR_.'/digiteal/src/Classes/DigitealTools.php';
@@ -66,11 +66,6 @@ class DigitealNotifyModuleFrontController extends ModuleFrontController
             DigitealWebhookAuth::sendUnauthorized();
         }
 
-        $outcome = DigitealWebhook::handlePaymentInitiated(false);
-
-        DigitealLogger::logInfo('[notify] '.$outcome);
-
-        header('Content-Type: text/plain; charset=utf-8');
-        exit($outcome);
+        DigitealWebhook::respond('notify', DigitealWebhook::handlePaymentInitiated(false));
     }
 }

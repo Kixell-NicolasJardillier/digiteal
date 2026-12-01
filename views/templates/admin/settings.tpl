@@ -10,7 +10,7 @@
 * @copyright Copyright © 2021 - SARL Kixell
 * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
 * @package   digiteal
-* @version   1.0.6
+* @version   1.0.7
 *}
 
 <div class="bootstrap">
@@ -83,10 +83,10 @@
                         <label class="control-label col-lg-3">{$input.label}</label>
                         <div class="margin-form col-lg-3">
                             {if isset($input.disabled) && $input.disabled}
-                                <input type="text" value="{if isset($input.value)}{$input.value}{/if}" disabled>
-                                <input type="hidden" name="{$input.name}" id="{$input.name}" value="{if isset($input.value)}{$input.value}{/if}">
+                                <input type="text" value="{if isset($input.value)}{$input.value|escape:'htmlall':'UTF-8'}{/if}" disabled>
+                                <input type="hidden" name="{$input.name|escape:'htmlall':'UTF-8'}" id="{$input.name|escape:'htmlall':'UTF-8'}" value="{if isset($input.value)}{$input.value|escape:'htmlall':'UTF-8'}{/if}">
                             {else}
-                                <input type="text" name="{$input.name}" id="{$input.name}" value="{if isset($input.value)}{$input.value}{/if}"
+                                <input type="text" name="{$input.name|escape:'htmlall':'UTF-8'}" id="{$input.name|escape:'htmlall':'UTF-8'}" value="{if isset($input.value)}{$input.value|escape:'htmlall':'UTF-8'}{/if}"
                                        {if isset($input.required) && $input.required}required="required"{else}{/if}>
                             {/if}
                         </div>
@@ -100,7 +100,7 @@
                                 <div class="radio {if isset($input.class)}{$input.class}{/if}">
                                     {strip}
                                         <label>
-                                            <input type="radio"	name="{$input.name}" id="{$value.id}" value="{$value.value|escape:'html':'UTF-8'}"{if $input.value == $value.value} checked="checked"{/if}{if (isset($input.disabled) && $input.disabled) or (isset($value.disabled) && $value.disabled)} disabled="disabled"{/if}/>
+                                            <input type="radio"	name="{$input.name|escape:'htmlall':'UTF-8'}" id="{$value.id}" value="{$value.value|escape:'html':'UTF-8'}"{if $input.value == $value.value} checked="checked"{/if}{if (isset($input.disabled) && $input.disabled) or (isset($value.disabled) && $value.disabled)} disabled="disabled"{/if}/>
                                             {$value.label}
                                         </label>
                                     {/strip}
@@ -116,9 +116,9 @@
                     <div class="margin-form col-lg-3">
                         <span class="switch prestashop-switch fixed-width-lg">
                             {foreach $input.values as $value}
-                                <input type="radio" name="{$input.name}"{if $value.value == 1} id="{$input.name}_on"{else} id="{$input.name}_off"{/if} value="{$value.value}"{if $input.value == $value.value} checked="checked"{/if}{if (isset($input.disabled) && $input.disabled) or (isset($value.disabled) && $value.disabled)} disabled="disabled"{/if}/>
+                                <input type="radio" name="{$input.name|escape:'htmlall':'UTF-8'}"{if $value.value == 1} id="{$input.name|escape:'htmlall':'UTF-8'}_on"{else} id="{$input.name|escape:'htmlall':'UTF-8'}_off"{/if} value="{$value.value}"{if $input.value == $value.value} checked="checked"{/if}{if (isset($input.disabled) && $input.disabled) or (isset($value.disabled) && $value.disabled)} disabled="disabled"{/if}/>
                             {strip}
-                                <label {if $value.value == 1} for="{$input.name}_on"{else} for="{$input.name}_off"{/if}>
+                                <label {if $value.value == 1} for="{$input.name|escape:'htmlall':'UTF-8'}_on"{else} for="{$input.name|escape:'htmlall':'UTF-8'}_off"{/if}>
                                 {if $value.value == 1}
                                     {l s='Yes'}
                                 {else}
@@ -136,18 +136,18 @@
                     {elseif $input.type == 'password'}
                         <label class="control-label col-lg-3">{$input.label}</label>
                         <div class="margin-form col-lg-3">
-                            <input type="password" name="{$input.name}" id="{$input.name}" value="{if isset($input.value)}{$input.value}{/if}"
+                            <input type="password" name="{$input.name|escape:'htmlall':'UTF-8'}" id="{$input.name|escape:'htmlall':'UTF-8'}" value="" autocomplete="new-password"
                                    {if isset($input.required) && $input.required}required="required"{else}{/if}>
                         </div>
                         <div class="col-lg-6">
                             {if isset($input.desc)}<p class="digiteal-info">{$input.desc}</p>{/if}
                         </div>
                     {elseif $input.type == 'hidden'}
-                        <input type="hidden" name="{$input.name}" id="{$input.name}" value="{if isset($input.value)}{$input.value}{/if}">
+                        <input type="hidden" name="{$input.name|escape:'htmlall':'UTF-8'}" id="{$input.name|escape:'htmlall':'UTF-8'}" value="{if isset($input.value)}{$input.value|escape:'htmlall':'UTF-8'}{/if}">
                     {elseif $input.type == 'link'}
                         <label class="control-label col-lg-3">{$input.label}</label>
                         <div class="margin-form col-lg-3">
-                            <a class="btn btn-lg btn-primary btn-block" {if isset($input.value)} href="{$input.value}"{/if} target="_blank">{$input.name}</a>
+                            <a class="btn btn-lg btn-primary btn-block" {if isset($input.value)} href="{$input.value|escape:'htmlall':'UTF-8'}"{/if} target="_blank">{$input.name|escape:'htmlall':'UTF-8'}</a>
                         </div>
                         <div class="col-lg-6">
                             {if isset($input.desc)}<p class="digiteal-info">{$input.desc}</p>{/if}
@@ -170,12 +170,12 @@
                             <h4 class="text-left">{$input.label}</h4>
                             {foreach $input.values as $value}
                                 <div style="display: inline-block; margin: 0 10px" class="text-center">
-                                    <label for="{$input.name}_{$value|strtolower}">
-                                        <img style="cursor:pointer;" width="100" src="{$module_dir|escape:'htmlall':'UTF-8'}views/img/{$value|strtolower}.svg">
+                                    <label for="{$input.name|escape:'htmlall':'UTF-8'}_{$value|strtolower|escape:'htmlall':'UTF-8'}">
+                                        <img style="cursor:pointer;" width="100" src="{$module_dir|escape:'htmlall':'UTF-8'}views/img/{$value|strtolower|escape:'htmlall':'UTF-8'}.svg">
                                     </label><br />
                                     {if isset($input.disabled) && $input.disabled}
                                     {else}
-                                        <input type="checkbox" name="{$input.name}_{$value|strtolower}" id="{$input.name}_{$value|strtolower}" value="{$value|strtolower}">
+                                        <input type="checkbox" name="{$input.name|escape:'htmlall':'UTF-8'}_{$value|strtolower|escape:'htmlall':'UTF-8'}" id="{$input.name|escape:'htmlall':'UTF-8'}_{$value|strtolower|escape:'htmlall':'UTF-8'}" value="{$value|strtolower|escape:'htmlall':'UTF-8'}">
                                     {/if}
                                 </div>
                             {/foreach}
@@ -187,10 +187,10 @@
                             <h4 class="text-left">{$input.label}</h4>
                             {foreach $input.values as $value}
                                 <div style="text-align:left; margin: 0 10px;border: 1px solid #eeeeee;padding: 5px 15px;font-size:1.1em" class="text-center">
-                                    <input type="radio" name="{$input.name}" id="{$input.name}_{$value}" value="{$value}"
+                                    <input type="radio" name="{$input.name|escape:'htmlall':'UTF-8'}" id="{$input.name|escape:'htmlall':'UTF-8'}_{$value|escape:'htmlall':'UTF-8'}" value="{$value|escape:'htmlall':'UTF-8'}"
                                     {if $input.selected === $value}checked{/if}>
-                                    <label for="{$input.name}_{$value}" id="{$input.name}_{$value}">
-                                        {$value}
+                                    <label for="{$input.name|escape:'htmlall':'UTF-8'}_{$value|escape:'htmlall':'UTF-8'}" id="{$input.name|escape:'htmlall':'UTF-8'}_{$value|escape:'htmlall':'UTF-8'}">
+                                        {$value|escape:'htmlall':'UTF-8'}
                                     </label>
                                 </div>
                             {/foreach}

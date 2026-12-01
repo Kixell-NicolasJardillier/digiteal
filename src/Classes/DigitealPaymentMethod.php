@@ -12,7 +12,7 @@
  * @copyright Copyright © 2021 - SARL Kixell
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  *
- * @version   1.0.6
+ * @version   1.0.7
  */
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -76,6 +76,7 @@ if (!class_exists('DigitealPaymentMethod', false)) {
          */
         public static function cleanPaymentMethods($payment_methods)
         {
+            $payment_methods = is_array($payment_methods) ? array_filter($payment_methods, 'is_string') : [];
             $result = array_intersect(self::$methods, $payment_methods);
             sort($result);
 
@@ -88,6 +89,11 @@ if (!class_exists('DigitealPaymentMethod', false)) {
          */
         public static function generateLogosFile($file, $paymentMethods)
         {
+            $paymentMethods = self::cleanPaymentMethods(array_map('strtoupper', array_filter((array) $paymentMethods, 'is_string')));
+            if (count($paymentMethods) === 0) {
+                return;
+            }
+
             $payment_method_files_dir = _PS_MODULE_DIR_.'digiteal/views/img/logos/';
             $x = 0;
             $y = 0;
@@ -106,7 +112,7 @@ if (!class_exists('DigitealPaymentMethod', false)) {
             }
 
             foreach ($paymentMethods as $payment_method) {
-                $svg[$iter] = '<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="'.strtolower($payment_method).'"/>';
+                $svg[$iter] = '<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="'.htmlspecialchars(strtolower($payment_method), ENT_QUOTES, 'UTF-8').'"/>';
                 $iter++;
             }
 
@@ -119,7 +125,9 @@ if (!class_exists('DigitealPaymentMethod', false)) {
 
         public static function getPaymentMethodLogo($paymentMethod)
         {
-            return self::$logos[strtolower($paymentMethod)]['f'];
+            $key = strtolower((string) $paymentMethod);
+
+            return isset(self::$logos[$key]) ? self::$logos[$key]['f'] : self::$logos['digiteal']['f'];
         }
     }
 }

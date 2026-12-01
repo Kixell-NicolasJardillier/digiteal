@@ -10,7 +10,7 @@
 * @copyright Copyright © 2021 - SARL Kixell
 * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
 * @package   digiteal
-* @version   1.0.6
+* @version   1.0.7
 *}
 {extends file='page.tpl'}
 {block name='page_content'}
@@ -25,7 +25,7 @@
             <div class="digiteal-wait__bar" role="progressbar" aria-live="off"></div>
 
             <p class="digiteal-wait__count">
-                {l s='In' mod='digiteal'}&nbsp;<span class="digiteal-wait__seconds" id="digiteal_elapsed_time" data-url="{$digiteal_elapsed_time_url}" data-default="{$digiteal_default_url_redirect}">{$digiteal_elapsed_time}</span>&nbsp;{l s='seconds' mod='digiteal'}
+                {l s='In' mod='digiteal'}&nbsp;<span class="digiteal-wait__seconds" id="digiteal_elapsed_time" data-url="{$digiteal_elapsed_time_url}" data-default="{$digiteal_default_url_redirect}" data-token="{$digiteal_token|escape:'htmlall':'UTF-8'}">{$digiteal_elapsed_time}</span>&nbsp;{l s='seconds' mod='digiteal'}
             </p>
 
             <noscript>

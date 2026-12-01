@@ -10,7 +10,7 @@
 * @copyright Copyright © 2021 - SARL Kixell
 * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
 * @package   digiteal
-* @version   1.0.6
+* @version   1.0.7
 *}
 
 {capture name=path}digiteal{/capture}
@@ -39,7 +39,7 @@
                             <br />
                             {l s='Please wait, you will be redirected to the order confirmation page.' mod='digiteal'}
                             <br /> <br />
-                            <strong style="font-size:1.2rem">{l s='In' mod='digiteal'}&nbsp;<span id="digiteal_elapsed_time" data-url="{$digiteal_elapsed_time_url}" data-default="{$digiteal_default_url_redirect}">{$digiteal_elapsed_time}</span>&nbsp;{l s='seconds' mod='digiteal'}</strong>
+                            <strong style="font-size:1.2rem">{l s='In' mod='digiteal'}&nbsp;<span id="digiteal_elapsed_time" data-url="{$digiteal_elapsed_time_url}" data-default="{$digiteal_default_url_redirect}" data-token="{$digiteal_token|escape:'htmlall':'UTF-8'}">{$digiteal_elapsed_time}</span>&nbsp;{l s='seconds' mod='digiteal'}</strong>
                             <br /><br />
                         </p>
                     </div>

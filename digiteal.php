@@ -12,7 +12,7 @@
  * @copyright Copyright © 2021 - SARL Kixell
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  *
- * @version   1.0.6
+ * @version   1.0.7
  */
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -56,7 +56,7 @@ class Digiteal extends PaymentModule
     public function __construct()
     {
         $this->name = 'digiteal';
-        $this->version = '1.0.6';
+        $this->version = '1.0.7';
         $this->tab = 'payments_gateways';
         $this->author = 'Kixell';
         $this->controllers = ['redirect', 'confirmation', 'validation', 'error', 'notify', 'notifyerror'];
@@ -181,7 +181,7 @@ class Digiteal extends PaymentModule
                 Configuration::deleteByName('KD_MODE') &&
                 Configuration::deleteByName('KD_SPLIT_PAYMENT_METHODE');
             $uninstalled &= Db::getInstance()->execute(
-                'DELETE FROM `'._DB_PREFIX_."configuration` WHERE `name` LIKE 'KD_%'"
+                'DELETE FROM `'._DB_PREFIX_."configuration` WHERE `name` LIKE 'KD!_%' ESCAPE '!'"
             );
         }
 
@@ -224,7 +224,34 @@ class Digiteal extends PaymentModule
                 unset($this->context->cookie->digitealErrors);
             }
         }
-        $this->context->controller->addJS($this->_path.'views/js/front.js');
+        if (version_compare(_PS_VERSION_, '8.0.0', '>=') && method_exists($controller, 'registerJavascript') && !Configuration::get('PS_JS_THEME_CACHE')) {
+            $controller->registerJavascript(
+                'modules-digiteal-front',
+                'modules/'.$this->name.'/views/js/front.js',
+                ['position' => 'bottom', 'priority' => 80, 'version' => $this->getAssetVersion('views/js/front.js')]
+            );
+        } else {
+            $controller->addJS($this->_path.'views/js/front.js');
+        }
+    }
+
+    /**
+     * Version appended to the URL of a module asset.
+     *
+     * Browsers otherwise keep the copy they cached under the same URL, sometimes for a year,
+     * and run the previous script after an update. Prestashop accepts it as from 8.0 only :
+     * before, the back office looks for a file named with the query string and drops it, and
+     * registerJavascript() has no version parameter. On the front office it is left out when
+     * the theme combines its scripts ("Smart cache") : the combining step then looks for a file
+     * named with the version, drops the script, and the upgrade renews that cache anyway.
+     *
+     * @param string $relativePath Path of the asset inside the module
+     *
+     * @return string
+     */
+    private function getAssetVersion($relativePath)
+    {
+        return $this->version.'.'.(int) @filemtime(_PS_MODULE_DIR_.$this->name.'/'.$relativePath);
     }
 
     /**
@@ -244,8 +271,9 @@ class Digiteal extends PaymentModule
         $moduleName = (false === $moduleName ? Tools::getValue('configure') : $moduleName);
 
         if ($moduleName === $this->name) {
-            $this->context->controller->addJS($this->_path.'views/js/back.js');
-            $this->context->controller->addCSS($this->_path.'views/css/back.css');
+            $versioned = version_compare(_PS_VERSION_, '8.0.0', '>=');
+            $this->context->controller->addJS($this->_path.'views/js/back.js'.($versioned ? '?v='.$this->getAssetVersion('views/js/back.js') : ''));
+            $this->context->controller->addCSS($this->_path.'views/css/back.css'.($versioned ? '?v='.$this->getAssetVersion('views/css/back.css') : ''));
             if (version_compare(_PS_VERSION_, '1.6', '<')) {
                 $this->context->controller->addCSS($this->_path.'views/css/back-1.5.css');
             }
@@ -410,6 +438,12 @@ class Digiteal extends PaymentModule
     }
 
     /**
+     * Can the cart be paid with Digiteal in its currency ?
+     *
+     * Besides the currencies the merchant allowed for the module, the cart has to be in euros :
+     * the Digiteal pay button takes no currency, and a notification whose currency differs from
+     * the cart's is refused, which would leave a paid cart without an order.
+     *
      * @param $cart
      *
      * @return bool
@@ -417,6 +451,9 @@ class Digiteal extends PaymentModule
     public function checkCurrency($cart)
     {
         $currency_order = new Currency($cart->id_currency);
+        if ('EUR' !== strtoupper((string) $currency_order->iso_code)) {
+            return false;
+        }
         $currencies_module = $this->getCurrency($cart->id_currency);
         if (is_array($currencies_module)) {
             foreach ($currencies_module as $currency_module) {
@@ -532,37 +569,142 @@ class Digiteal extends PaymentModule
     }
 
     /**
+     * Keep only the characters a VAT number is made of, as Digiteal looks companies up by the
+     * compact form (BE0000000097) and the value ends up in URLs and in the configuration page.
+     *
+     * @param mixed $vatNumber
+     *
+     * @return string
+     */
+    private static function normalizeVatNumber($vatNumber)
+    {
+        return Tools::substr(preg_replace('/[^A-Z0-9]/', '', strtoupper((string) $vatNumber)), 0, 20);
+    }
+
+    /**
+     * Should the configuration page ask for the Digiteal credentials of a configured shop ?
+     *
+     * Asked as long as no notification carrying the credentials has arrived : a pair Digiteal
+     * confirmed may still have been registered with the account of another company, whose
+     * webhooks then received the notifications of this shop. Entering the credentials of the
+     * right account again is the only way to fix it.
+     *
+     * @return bool
+     */
+    private function isWebhookCredentialsRequested()
+    {
+        $auth = new DigitealWebhookAuth();
+
+        return !$auth->isRequired();
+    }
+
+    /**
+     * Message for a Digiteal account that belongs to another company than the configured one.
+     *
+     * @param string $email
+     * @param string $otherCompanyVat
+     *
+     * @return string
+     */
+    private function getOtherCompanyMessage($email, $otherCompanyVat)
+    {
+        return sprintf(
+            $this->l('The Digiteal account %1$s belongs to the company with VAT number %2$s, not to the company configured in this module (%3$s). Enter the email address and password of an account of the company %3$s.'),
+            $email,
+            $otherCompanyVat,
+            $this->companyStatus->getVatNumber()
+        );
+    }
+
+    /**
+     * Push the webhook credentials from the settings page of a configured shop.
+     *
+     * Before 1.0.7 a configured shop had no field left for the Digiteal credentials : the
+     * only way to push the pair was to reset the whole configuration. Nothing happens unless
+     * a password was typed, so that updating the IBAN alone never calls Digiteal with stale
+     * or autofilled credentials, which Digiteal answers by locking the account after a few
+     * attempts.
+     *
+     * @param array $smartyVars
+     */
+    private function secureWebhookFromSettings(&$smartyVars)
+    {
+        $password = (string) Tools::getValue('contactPersonPassword');
+        if ('' === $password || !$this->companyStatus->getModuleReady() || !$this->isWebhookCredentialsRequested()) {
+            return;
+        }
+
+        $email = trim((string) Tools::getValue('contactPersonEmail'));
+        if (!Validate::isEmail($email)) {
+            $smartyVars['messageError'] = $this->l('Please, make sure you have filled in the right information.');
+
+            return;
+        }
+
+        $validation = $this->getWebhookValidationLink();
+        $error = $this->getWebhookErrorLink();
+        if (!DigitealWebhookAuth::isSecureUrl($validation) || !DigitealWebhookAuth::isSecureUrl($error)) {
+            $smartyVars['messageError'] = $this->l('Your shop is not served over HTTPS : Digiteal would send these credentials unencrypted, so they have not been sent. Enable SSL in the general settings of your shop, then enter them again.');
+
+            return;
+        }
+
+        $otherCompanyVat = null;
+        $registered = $this->companyStatus->generateWebhookConfiguration($validation, $error, $email, $password, $otherCompanyVat);
+        if ($registered) {
+            $this->companyStatus->setWebhookValidationUrl($validation);
+            $this->companyStatus->setWebhookErrorUrl($error);
+            $this->companyStatus->save();
+        } elseif (null !== $otherCompanyVat) {
+            $smartyVars['messageError'] = $this->getOtherCompanyMessage($email, $otherCompanyVat);
+
+            return;
+        }
+
+        $auth = new DigitealWebhookAuth();
+        if ($registered && $auth->isConfirmed()) {
+            $smartyVars['messageSuccess'] = $this->l('Your Digiteal credentials are registered. Payment notifications will be verified as soon as the first one carrying them arrives.');
+        } else {
+            $smartyVars['messageError'] = $this->l('Digiteal did not confirm the new credentials. Check the email address and password of your Digiteal account before trying again.');
+        }
+    }
+
+    /**
      * Warning to display when Digiteal does not authenticate the notifications it sends.
      *
      * The webhook records the order and marks it paid out of the posted payload alone, so an
      * unauthenticated webhook lets anybody have an order recorded as paid. The credentials can
      * only be pushed to Digiteal with those of the merchant, which the module never stores :
-     * shops configured before this mechanism existed therefore have to finalize the
-     * configuration again.
+     * shops configured before this mechanism existed therefore have to enter them in this
+     * page once. A shop without SSL is told so first : the credentials are never pushed for
+     * an http:// notification URL.
      *
      * @return string|null
      */
     private function getWebhookAuthWarning()
     {
+        if (!$this->companyStatus->getModuleReady()) {
+            return null;
+        }
+
+        if (!DigitealWebhookAuth::isSecureUrl($this->getWebhookValidationLink())) {
+            return $this->l('Security : your shop is not served over HTTPS, so Digiteal sends the payment notifications unencrypted and the module cannot have them authenticated. Enable SSL in the general settings of your shop, then come back to this page.');
+        }
+
         $auth = new DigitealWebhookAuth();
 
-        if (!$auth->isRequired()) {
-            if (!$this->companyStatus->getModuleReady()) {
-                return null;
-            }
-
-            return $this->l('Security : Digiteal does not authenticate the payment notifications it sends to your shop, which means anyone could have an order recorded as paid. Finalize the configuration again below, with your Digiteal credentials, to close that hole.');
+        if ($auth->isRequired()) {
+            return null;
         }
 
-        $rejectedAt = $auth->getRejectedAt();
-        if ('' !== $rejectedAt) {
-            return sprintf(
-                $this->l('A payment notification was refused on %s because it did not carry the expected credentials. If orders are missing, finalize the configuration again below with your Digiteal credentials.'),
-                $rejectedAt
-            );
+        if (!$auth->isConfirmed()) {
+            return $this->l('Security : Digiteal does not authenticate the payment notifications it sends to your shop, which means anyone could have an order recorded as paid. Enter the email address and password of your Digiteal account below, then click "Update" to close that hole.');
         }
 
-        return null;
+        return sprintf(
+            $this->l('Your Digiteal credentials are registered with the account %s, but no payment notification carrying them has arrived yet : until then, notifications are still accepted without verification. If this message remains after a payment, enter again below the email address and password of an account of this company, then contact Digiteal if nothing changes.'),
+            $this->companyStatus->getContactPersonEmail()
+        );
     }
 
     /**
@@ -645,23 +787,27 @@ class Digiteal extends PaymentModule
             if (Tools::getIsset('vatNumber')) {
                 $kdmode = (int) (Tools::getValue('kdmode') == 0 ? 0 : 1);
                 $this->companyStatus->setMode($kdmode);
-                $this->companyStatus->setVatNumber(Tools::getValue('vatNumber'));
+                $this->companyStatus->setVatNumber(self::normalizeVatNumber(Tools::getValue('vatNumber')));
                 $this->companyStatus->save();
             }
         } elseif (Tools::isSubmit(self::SUBMIT_STEP_2)) {
             if (Tools::getIsset('vatNumber') && Tools::getIsset('companyName')
                 && Tools::getIsset('contactPersonEmail')) {
-                $vatNumber = Tools::getValue('vatNumber');
+                $vatNumber = self::normalizeVatNumber(Tools::getValue('vatNumber'));
+                $contactPersonEmail = trim((string) Tools::getValue('contactPersonEmail'));
                 if ($vatNumber !== $this->companyStatus->getVatNumber()) {
                     //Do nothing : this means that user force VAT in source code. This should never occur.
+                } elseif (!Validate::isEmail($contactPersonEmail)) {
+                    $smartyVars['messageError'] = $this->l('Please, make sure you have filled in the right information.');
                 } else {
-                    $this->companyStatus->setCompanyName(Tools::getValue('companyName'));
-                    $this->companyStatus->setContactPersonEmail(Tools::getValue('contactPersonEmail'));
+                    $this->companyStatus->setCompanyName(Tools::substr(trim(strip_tags((string) Tools::getValue('companyName'))), 0, 128));
+                    $this->companyStatus->setContactPersonEmail($contactPersonEmail);
                     $postPaymentMethods = [];
                     $paymentMethods = DigitealPaymentMethod::getMethods();
                     foreach ($paymentMethods as $paymentMethod) {
-                        if (Tools::getIsset('paymentMethods_'.strtolower($paymentMethod))) {
-                            $postPaymentMethods[] = strtoupper(Tools::getValue('paymentMethods_'.strtolower($paymentMethod)));
+                        if (Tools::getIsset('paymentMethods_'.strtolower($paymentMethod))
+                            && strtoupper((string) Tools::getValue('paymentMethods_'.strtolower($paymentMethod))) === $paymentMethod) {
+                            $postPaymentMethods[] = $paymentMethod;
                         }
                     }
                     $postPaymentMethods = json_encode($postPaymentMethods);
@@ -674,16 +820,21 @@ class Digiteal extends PaymentModule
             if (Tools::getIsset('contactPersonEmail') && Tools::getIsset('contactPersonPassword')) {
                 $webhookValidationLink = $this->getWebhookValidationLink();
                 $webhookErrorLink = $this->getWebhookErrorLink();
+                $contactPersonEmail = trim((string) Tools::getValue('contactPersonEmail'));
+                $otherCompanyVat = null;
                 if ($this->companyStatus->generateWebhookConfiguration(
                     $webhookValidationLink,
                     $webhookErrorLink,
-                    Tools::getValue('contactPersonEmail'),
-                    Tools::getValue('contactPersonPassword')
+                    $contactPersonEmail,
+                    (string) Tools::getValue('contactPersonPassword'),
+                    $otherCompanyVat
                 )) {
                     $this->companyStatus->setWebhookValidationUrl($webhookValidationLink);
                     $this->companyStatus->setWebhookErrorUrl($webhookErrorLink);
                     $this->companyStatus->setModuleReady(true);
                     $this->companyStatus->save();
+                } elseif (null !== $otherCompanyVat) {
+                    $smartyVars['messageError'] = $this->getOtherCompanyMessage($contactPersonEmail, $otherCompanyVat);
                 }
             }
         } elseif (Tools::isSubmit(self::SUBMIT_STEP_6)) {
@@ -700,6 +851,7 @@ class Digiteal extends PaymentModule
                 $splitPaymentMethods = Tools::getValue('splitPaymentMethods', true);
                 Configuration::updateValue('KD_SPLIT_PAYMENT_METHODE', (bool) $splitPaymentMethods);
             }
+            $this->secureWebhookFromSettings($smartyVars);
         }
 
         if ($this->companyStatus->getModuleReady()) {
@@ -904,6 +1056,23 @@ class Digiteal extends PaymentModule
     protected function getInputsStep6()
     {
         $return = [];
+        if ($this->isWebhookCredentialsRequested()) {
+            $return[] = [
+                'type'     => 'text',
+                'label'    => $this->l('Email'),
+                'name'     => 'contactPersonEmail',
+                'desc'     => $this->l('The email address of your account with Digiteal.'),
+                'value'    => $this->companyStatus->getContactPersonEmail(),
+                'required' => false,
+            ];
+            $return[] = [
+                'type'     => 'password',
+                'label'    => $this->l('Password'),
+                'name'     => 'contactPersonPassword',
+                'desc'     => $this->l('Your Digiteal account password.'),
+                'required' => false,
+            ];
+        }
         if (count($this->companyStatus->getPaymentMethodsAsArray()) <= 0) {
             $return[] = [
                 'type' => 'alert',

@@ -12,7 +12,7 @@
  * @copyright Copyright © 2021 - SARL Kixell
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  *
- * @version   1.0.6
+ * @version   1.0.7
  */
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -22,9 +22,29 @@ if (!class_exists('DigitealTools', false)) {
     class DigitealTools
     {
         /**
-         * Name of the query parameter carrying the token returned by getCartToken().
+         * Name of the argument carrying the token returned by getCartToken().
+         *
+         * A plain, conventional name : web application firewalls harden every argument
+         * according to what its name announces, and an artificial prefix defeats that.
          */
-        const CART_TOKEN = 'digiteal_token';
+        const CART_TOKEN = 'token';
+
+        /**
+         * Name 1.0.6 gave to that argument, still accepted for the payments started before the
+         * upgrade.
+         */
+        const LEGACY_CART_TOKEN = 'digiteal_token';
+
+        /**
+         * Length of that token, in hexadecimal characters (128 bits).
+         */
+        const CART_TOKEN_LENGTH = 32;
+
+        /**
+         * Seconds after the order during which a visitor known by the cart token alone still gets
+         * the order confirmation link.
+         */
+        const ORDER_KEY_WINDOW = 3600;
 
         /**
          * @param      $key
@@ -130,10 +150,60 @@ if (!class_exists('DigitealTools', false)) {
         }
 
         /**
+         * Take the database lock that serializes the notifications of a cart.
+         *
+         * Without it, notifications for the same cart arriving together (a retry sent while the
+         * first one is still being processed, or a replayed notification) each see no order yet
+         * and each create one. MySQL named locks are server wide, hence the database name and
+         * table prefix in the lock name ; they are released when the connection closes anyway.
+         *
+         * @param int $cartId
+         * @param int $timeout Seconds to wait for a notification of the same cart to complete
+         *
+         * @return bool|null true when held, false when still held elsewhere after the timeout,
+         *                   null when the database cannot provide the lock
+         */
+        public static function lockCart($cartId, $timeout = 20)
+        {
+            try {
+                $result = Db::getInstance()->getValue('SELECT GET_LOCK(\''.pSQL(self::getCartLockName($cartId)).'\', '.(int) $timeout.')', false);
+            } catch (Exception $e) {
+                return null;
+            }
+
+            if ('1' === (string) $result) {
+                return true;
+            }
+
+            return '0' === (string) $result ? false : null;
+        }
+
+        /**
+         * @param int $cartId
+         */
+        public static function unlockCart($cartId)
+        {
+            try {
+                Db::getInstance()->getValue('SELECT RELEASE_LOCK(\''.pSQL(self::getCartLockName($cartId)).'\')', false);
+            } catch (Exception $e) {
+            }
+        }
+
+        /**
+         * @param int $cartId
+         *
+         * @return string
+         */
+        private static function getCartLockName($cartId)
+        {
+            return 'digiteal_'.md5(_DB_NAME_.'|'._DB_PREFIX_).'_'.(int) $cartId;
+        }
+
+        /**
          * Retrieve the id of the order placed for a cart, whatever the Prestashop version.
          *
          * Order::getOrderByCartId() is the only one available on 1.5/1.6 and was removed in
-         * Prestashop 9.0; Order::getIdByCartId() only exists as from 1.7. Both return the order
+         * Prestashop 9.0; Order::getIdByCartId() only exists as from 1.7.1. Both return the order
          * id, or false when the cart has no order yet.
          *
          * @param int $cartId
@@ -158,11 +228,29 @@ if (!class_exists('DigitealTools', false)) {
          * send the shop cookie back, which happens when the shop serves its cookies with
          * SameSite=Strict : the customer then comes back from digiteal.eu without any session.
          *
+         * The HMAC is truncated to 128 bits, still far out of reach of any guessing, because
+         * Digiteal caps confirmationURL at 255 characters.
+         *
          * @param int $cartId
          *
          * @return string|false False when _COOKIE_KEY_ is unavailable
          */
         public static function getCartToken($cartId)
+        {
+            $mac = self::computeCartMac($cartId);
+
+            return false === $mac ? false : substr($mac, 0, self::CART_TOKEN_LENGTH);
+        }
+
+        /**
+         * Full HMAC behind the cart token. Version 1.0.6 put it untruncated in the return URL, and
+         * such URLs may still come back from payments started before the upgrade.
+         *
+         * @param int $cartId
+         *
+         * @return string|false
+         */
+        private static function computeCartMac($cartId)
         {
             if (!defined('_COOKIE_KEY_') || !_COOKIE_KEY_) {
                 return false;
@@ -191,20 +279,67 @@ if (!class_exists('DigitealTools', false)) {
                 return false;
             }
 
-            $context = Context::getContext();
-            $customerId = isset($context->customer) ? (int) $context->customer->id : 0;
-            if ($customerId > 0 && (int) $cart->id_customer === $customerId) {
+            if (self::isCartOwner($cart)) {
                 return true;
             }
 
-            $expected = self::getCartToken($cart->id);
-            if (false === $expected) {
+            $mac = self::computeCartMac($cart->id);
+            if (false === $mac) {
                 return false;
             }
 
             $given = Tools::getValue(self::CART_TOKEN);
+            if (!is_string($given) || '' === $given) {
+                $given = Tools::getValue(self::LEGACY_CART_TOKEN);
+            }
+            if (!is_string($given)) {
+                return false;
+            }
 
-            return is_string($given) && '' !== $given && hash_equals($expected, $given);
+            if (strlen($given) === self::CART_TOKEN_LENGTH) {
+                return hash_equals(substr($mac, 0, self::CART_TOKEN_LENGTH), $given);
+            }
+
+            return strlen($given) === strlen($mac) && hash_equals($mac, $given);
+        }
+
+        /**
+         * Is the cart the one of the customer logged in the current context ?
+         *
+         * @param CartCore $cart
+         *
+         * @return bool
+         */
+        public static function isCartOwner($cart)
+        {
+            $context = Context::getContext();
+            $customerId = isset($context->customer) ? (int) $context->customer->id : 0;
+
+            return $customerId > 0 && (int) $cart->id_customer === $customerId;
+        }
+
+        /**
+         * May the order confirmation link, which carries the secure key, go to this visitor ?
+         *
+         * The secure key opens every invoice the customer ever had. The customer logged in on the
+         * cart gets the link at any time. A visitor known by the cart token alone, typically back
+         * from Digiteal in another browser, gets it only for an order placed within the hour : the
+         * token outlives that by far in browser histories and server logs.
+         *
+         * @param CartCore  $cart
+         * @param OrderCore $order
+         *
+         * @return bool
+         */
+        public static function canRevealOrderKey($cart, $order)
+        {
+            if (self::isCartOwner($cart)) {
+                return true;
+            }
+
+            $placed = strtotime((string) $order->date_add);
+
+            return false !== $placed && time() - $placed <= self::ORDER_KEY_WINDOW;
         }
 
         /**
@@ -271,20 +406,17 @@ if (!class_exists('DigitealTools', false)) {
         {
             $order_page = Configuration::get('PS_ORDER_PROCESS_TYPE') ? 'order-opc' : 'order';
             $order_query = [];
-            if (!Validate::isLoadedObject($cart) || $cart->nbProducts() <= 0) {
-                $order_page = self::digitealPageLink($order_page);
-            } elseif (!$cart->id_customer || !$cart->id_address_delivery || !$cart->id_address_invoice) {
-                if (version_compare(_PS_VERSION_, '1.7', '<') && !Configuration::get('PS_ORDER_PROCESS_TYPE')) {
-                    $order_query['step'] = 3;
-                    if (version_compare(_PS_VERSION_, '1.5.1', '<')) {
-                        $order_query['cgv'] = 1;
-                        $order_query['id_carrier'] = $cart->id_carrier;
-                    }
-                    $order_page = self::digitealPageLink($order_page, $order_query);
+            if (Validate::isLoadedObject($cart) && $cart->nbProducts() > 0
+                && (!$cart->id_customer || !$cart->id_address_delivery || !$cart->id_address_invoice)
+                && version_compare(_PS_VERSION_, '1.7', '<') && !Configuration::get('PS_ORDER_PROCESS_TYPE')) {
+                $order_query['step'] = 3;
+                if (version_compare(_PS_VERSION_, '1.5.1', '<')) {
+                    $order_query['cgv'] = 1;
+                    $order_query['id_carrier'] = $cart->id_carrier;
                 }
             }
 
-            return self::digitealPageLink($order_page);
+            return self::digitealPageLink($order_page, $order_query);
         }
 
         /**
@@ -297,7 +429,7 @@ if (!class_exists('DigitealTools', false)) {
         {
             $url = Context::getContext()->link->getPageLink($controller, true);
             if (count($query) > 0) {
-                $url .= '?'.http_build_query($query);
+                $url .= (false === strpos($url, '?') ? '?' : '&').http_build_query($query);
             }
 
             return $url;
@@ -334,7 +466,9 @@ if (!class_exists('DigitealTools', false)) {
                     }
                 }
 
-                ob_end_clean();
+                if (ob_get_level() > 0) {
+                    ob_end_clean();
+                }
                 header('Content-Type: application/json');
                 exit(json_encode([
                     'redirect' => $url,
